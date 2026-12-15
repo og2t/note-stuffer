@@ -458,8 +458,14 @@ let items = [], pool = [], current = null, history = [], relearn = [], picks = 0
 function rebuild() {
   const { mode, clef } = S.settings;
   if (mode === 'free') return startFree();
-  items = genItems(mode, clef);
-  pool = poolOf(mode, clef, items);
+  if (mode === 'songs') {
+    ({ items, seq: songSeq } = songItems(clef));
+    songPos = 0;
+    pool = items;
+  } else {
+    items = genItems(mode, clef);
+    pool = poolOf(mode, clef, items);
+  }
   history = []; relearn = [];
   round = newRound(); lastRound = null; roundNo = 0;
   buildKeyboard();
@@ -468,6 +474,7 @@ function rebuild() {
 
 function pick() {
   picks++;
+  if (S.settings.mode === 'songs') return songSeq[songPos++ % songSeq.length];
   const dueIdx = relearn.findIndex(r => r.due <= picks);
   if (dueIdx >= 0) {
     const { id } = relearn.splice(dueIdx, 1)[0];
@@ -916,11 +923,11 @@ function tone(m, vel = 0.75) {
 // ---------- Question loop ----------
 let phase = 'ask', shownAt = 0, sel = new Set(), recent = [];
 
-const matches = (a, b) => (S.settings.octave ? a === b : (a - b) % 12 === 0);
+const matches = (a, b) => (S.settings.octave && !current?.anyOctave ? a === b : (a - b) % 12 === 0);
 const targets = () => current.notes.map(midiOf);
 const covered = () => targets().every(t => [...sel].some(m => matches(m, t)));
 
-const PROMPT = { notes: 'Play this note', intervals: 'Play both notes', chords: 'Play the chord', ext: 'Play the chord' };
+const PROMPT = { notes: 'Play this note', intervals: 'Play both notes', chords: 'Play the chord', ext: 'Play the chord', songs: 'Play the chord' };
 
 function next() {
   current = pick();
@@ -929,7 +936,11 @@ function next() {
   sel.clear();
   paintKeys();
   drawStaff(current);
-  setMsg(PROMPT[S.settings.mode], history.length <= 3 ? 'Hold Shift or Space, or touch the staff, to see note names.' : '');
+  if (S.settings.mode === 'songs') {
+    // Songs show the chord's name and what comes next, the way a chord chart reads
+    const nxt = songSeq[songPos % songSeq.length];
+    setMsg(current.label, `${(songPos - 1) % songSeq.length + 1} of ${songSeq.length}. Next: ${nxt.label}. Any octave or voicing counts.`);
+  } else setMsg(PROMPT[S.settings.mode], history.length <= 3 ? 'Hold Shift or Space, or touch the staff, to see note names.' : '');
   shownAt = performance.now();
   idle = peeked = false;
   armIdle();
@@ -1232,6 +1243,69 @@ function describe(ms, a) {
   return { title: label, sub: pcs.length === 1 && ms.length > 1 ? (k === 1 ? 'octave' : k === 2 ? 'two octaves' : `${k} octaves`) : '' };
 }
 
+// ---------- Songs: a song's chords, practised in order ----------
+const DEFAULT_SONGS = [{
+  name: 'Lucia stiger fram',
+  chords: 'Dmaj7 – Gmaj7\nDmaj7 – Gmaj7\nD – Gmaj7\nD – Gmaj7\n\nC#m7 – F#7\nBm7 – Em7\nBm7 – Em7\n\nBm – D – G – D/F#\nEm7 – A\nBm – G – D/F#\nEm7 – A – D',
+}];
+const songs = () => S.settings.songs || DEFAULT_SONGS;
+// Common ways of writing each chord shape, mapped to this app's symbols
+const SUFFIX = { '': '', M: '', maj: '', min: 'm', '-': 'm', mi: 'm', M7: 'maj7', 'Δ': 'maj7', 'Δ7': 'maj7', ma7: 'maj7', dim: '°', o: '°', aug: '+',
+  dim7: '°7', o7: '°7', 'ø': 'm7♭5', 'ø7': 'm7♭5', m7b5: 'm7♭5', min7: 'm7', '-7': 'm7', madd9: 'm(add9)', 'm(add9)': 'm(add9)',
+  add2: 'add9', sus: 'sus4', '7sus': '7sus4', mmaj7: 'm(maj7)', 'm(maj7)': 'm(maj7)', '69': '6/9', 'maj7#11': 'maj7(♯11)', '7#11': '7(♯11)',
+  'm7add11': 'm7(11)', 'm7(11)': 'm7(11)', madd11: 'm(add11)', 'm(add11)': 'm(add11)', aug7: '+7', '7#5': '+7' };
+const ACC_IN = { '#': 1, '♯': 1, b: -1, '♭': -1 };
+
+// Reads a chord symbol such as C#m7, Bbmaj7, D/F# into root, shape and bass; null when the shape is unknown
+function parseChord(txt) {
+  const t = txt.trim().replace(/♯/g, '#').replace(/♭/g, 'b');
+  const m = t.match(/^([A-G])([#b]?)([^/]*)(?:\/([A-G])([#b]?))?$/);
+  if (!m) return null;
+  const raw = m[3];
+  const suf = SUFFIX[raw] ?? raw.replace(/#/g, '♯').replace(/b(?=\d)/g, '♭');
+  const shape = CHORDS.find(c => c[0] === suf);
+  if (!shape) return null;
+  const pc = (L, a) => (SEMI[LETTERS.indexOf(L)] + (ACC_IN[a] || 0) + 12) % 12;
+  const root = pc(m[1], m[2]);
+  const sym = `${m[1]}${m[2] ? (ACC_IN[m[2]] > 0 ? '♯' : '♭') : ''}${shape[0]}${m[4] ? '/' + m[4] + (m[5] ? (ACC_IN[m[5]] > 0 ? '♯' : '♭') : '') : ''}`;
+  return { sym, root, shape, bass: m[4] ? pc(m[4], m[5]) : root, flats: (ACC_IN[m[2]] || ACC_IN[m[5]] || 0) < 0 };
+}
+
+// Voices a chord the way a pianist might: close position around middle C, the bass note below (left hand on Both)
+function voiceChord(ch, clef) {
+  const iv = ch.shape[2];
+  const lo = clef === 'b' ? 45 : clef === 'g' ? 57 : 57;
+  const root = lo + ((ch.root - lo % 12 + 12) % 12);
+  let ms = iv.map(i => root + i);
+  if (clef === 'g') ms = [36 + ((ch.bass - 36 % 12 + 12) % 12), ...ms];
+  else if (ch.bass !== ch.root) { let b = root; while (b % 12 !== ch.bass || b >= root) b--; ms = [b, ...ms]; }
+  return [...new Set(ms)].sort((a, b) => a - b);
+}
+
+// Chords may be separated by spaces, new lines, commas, bars or dashes
+const splitChords = txt => (txt || '').split(/[\s,|–—]+/).filter(t => t && t !== '-');
+
+function songItems(clef) {
+  const song = songs()[S.settings.song || 0] || songs()[0];
+  const byId = new Map(), seq = [];
+  for (const tok of splitChords(song?.chords)) {
+    const ch = parseChord(tok);
+    if (!ch) continue;
+    const id = `s:${clef}:${ch.sym}`;
+    if (!byId.has(id)) {
+      const ms = voiceChord(ch, clef);
+      const c = { root: ch.root, bass: ch.bass, iv: ch.shape[2], sym: ch.shape[0], up: (ch.bass - ch.root + 12) % 12 };
+      let notes = (spellAs(c, ms, ch.flats || (inKeyMode() ? keySig() < 0 : false)) || { notes: ms.map(m => spell(m)) }).notes;
+      // On Both the left hand takes the bass note and the whole right-hand chord stays on the treble staff
+      if (clef === 'g') notes = notes.map((n, k) => ({ ...n, s: k ? 't' : 'b' }));
+      byId.set(id, { id, staff: clef === 'g' ? 'g' : clef, notes, label: ch.sym, short: ch.sym, anyOctave: true, order: byId.size });
+    }
+    seq.push(byId.get(id));
+  }
+  return { items: [...byId.values()], seq };
+}
+let songSeq = [], songPos = 0;
+
 // ---------- Free play: whatever you play is written on the staff ----------
 const FREE_RANGE = { t: [55, 95], b: [33, 67], g: [33, 95] };
 const SHARP_SPELL = [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [3, 0], [3, 1], [4, 0], [4, 1], [5, 0], [5, 1], [6, 0]];
@@ -1480,8 +1554,10 @@ const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x
 const UNIT = { notes: 'notes', intervals: 'intervals', chords: 'chords', ext: 'chords' };
 
 function renderNext() {
-  const st = unlockStatus(pool, items.length);
   const el = $('#next');
+  // A song has no unlocking: all its chords are there from the start
+  if (S.settings.mode === 'songs') { el.innerHTML = ''; return; }
+  const st = unlockStatus(pool, items.length);
   if (!st) {
     el.innerHTML = S.settings.all ? '' : `All ${items.length} ${UNIT[S.settings.mode]} in this set are unlocked`;
     return;
@@ -1507,6 +1583,8 @@ function applyTheme() {
 function syncHeader() {
   document.querySelectorAll('#modeSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.settings.mode));
   $('#accSeg').hidden = S.settings.mode !== 'free' || inKeyMode();
+  $('#songBox').hidden = S.settings.mode !== 'songs';
+  if (S.settings.mode === 'songs') renderSongs();
   document.querySelectorAll('#accSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.flats === (S.settings.flats ? '1' : '0')));
   document.querySelectorAll('#clefSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.clef === S.settings.clef));
 }
@@ -1514,6 +1592,52 @@ $('#modeSeg').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   S.settings.mode = b.dataset.mode; save(); syncHeader(); rebuild();
 });
+// Song picker in the header, and the editor dialog
+function renderSongs() {
+  const list = songs();
+  $('#songSel').innerHTML = list.map((sg, i) => `<option value="${i}">${sg.name.replace(/[&<>]/g, '')}</option>`).join('')
+    + '<option value="new">+ New song…</option>';
+  $('#songSel').value = String(Math.min(S.settings.song || 0, list.length - 1));
+}
+function openSongEditor(i) {
+  const sg = i == null ? { name: '', chords: '' } : songs()[i];
+  $('#songDlg').dataset.index = i ?? '';
+  $('#songName').value = sg.name;
+  $('#songChords').value = sg.chords;
+  $('#songDelete').hidden = i == null;
+  checkSongChords();
+  $('#songDlg').showModal();
+}
+// Lists any chord the parser cannot read, so typos show before saving
+function checkSongChords() {
+  const toks = splitChords($('#songChords').value);
+  const bad = toks.filter(t => !parseChord(t));
+  $('#songCheck').textContent = !toks.length ? 'Type chord names, for example Dmaj7 – Gmaj7 – Bm7 – E7'
+    : bad.length ? `Not recognised: ${[...new Set(bad)].join(', ')}` : `${toks.length} chords, ${new Set(toks).size} different`;
+  $('#songCheck').classList.toggle('bad', bad.length > 0);
+}
+$('#songChords').addEventListener('input', checkSongChords);
+$('#songSel').addEventListener('change', e => {
+  if (e.target.value === 'new') { renderSongs(); return openSongEditor(null); }
+  S.settings.song = +e.target.value; save(); rebuild();
+});
+$('#songEdit').addEventListener('click', () => openSongEditor(S.settings.song || 0));
+$('#songSave').addEventListener('click', () => {
+  const list = songs().slice();
+  const i = $('#songDlg').dataset.index;
+  const sg = { name: $('#songName').value.trim() || 'Untitled song', chords: $('#songChords').value };
+  if (i === '') { list.push(sg); S.settings.song = list.length - 1; } else list[+i] = sg;
+  S.settings.songs = list; save(); renderSongs(); $('#songDlg').close(); rebuild();
+});
+$('#songDelete').addEventListener('click', () => {
+  const i = +$('#songDlg').dataset.index;
+  const list = songs().slice();
+  if (!confirm(`Delete "${list[i].name}"?`)) return;
+  list.splice(i, 1);
+  S.settings.songs = list.length ? list : DEFAULT_SONGS.slice();
+  S.settings.song = 0; save(); renderSongs(); $('#songDlg').close(); rebuild();
+});
+
 $('#accSeg').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   S.settings.flats = b.dataset.flats === '1'; save(); syncHeader(); freeShow();
