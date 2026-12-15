@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Guitar → Piano Converter</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tonal/browser/tonal.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --bg: #1a1915;
+            --wood: #2d2a24;
+            --wood-light: #3d3930;
+            --fret: #c9b896;
+            --string: #d4c4a8;
+            --string-glow: #fff8e7;
+            --accent: #e85d04;
+            --accent-glow: #ff7b2e;
+            --ivory: #fffff0;
+            --ebony: #1c1c1c;
+            --text: #f5f0e6;
+            --text-muted: #8a8578;
+        }
+
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            background: var(--bg);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 40px 20px;
+            color: var(--text);
+        }
+
+        h1 {
+            font-family: 'Instrument Serif', serif;
+            font-size: clamp(2rem, 5vw, 3.5rem);
+            font-weight: 400;
+            font-style: italic;
+            letter-spacing: -0.02em;
+            margin-bottom: 8px;
+            background: linear-gradient(135deg, var(--text) 0%, var(--fret) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .subtitle {
+            color: var(--text-muted);
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.2em;
+            margin-bottom: 50px;
+        }
+
+        /* Guitar Fretboard */
+        .fretboard-section {
+            display: flex;
+            align-items: flex-start;
+            gap: 20px;
+        }
+
+        .fretboard-controls {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding-top: 10px;
+        }
+
+        .fretboard-controls .play-btn,
+        .fretboard-controls .strum-btn,
+        .fretboard-controls .clear-btn {
+            width: 100px;
+            padding: 12px 10px;
+            font-size: 0.7rem;
+        }
+
+        .chord-display-mini {
+            margin-top: 10px;
+            padding: 12px 10px;
+            background: linear-gradient(135deg, var(--wood-light) 0%, var(--wood) 100%);
+            border-radius: 8px;
+            text-align: center;
+            width: 100px;
+        }
+
+        .chord-name-mini {
+            font-family: 'Instrument Serif', serif;
+            font-size: 1.4rem;
+            font-style: italic;
+            color: var(--accent);
+            text-shadow: 0 0 20px rgba(232, 93, 4, 0.3);
+            line-height: 1.2;
+        }
+
+        .chord-name-mini .alternate {
+            display: block;
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            font-family: 'JetBrains Mono', monospace;
+            font-style: normal;
+            margin-top: 4px;
+        }
+
+        .fretboard-container {
+            background: linear-gradient(180deg, var(--wood) 0%, var(--wood-light) 50%, var(--wood) 100%);
+            border-radius: 12px;
+            padding: 30px 20px;
+            box-shadow: 
+                0 20px 60px rgba(0,0,0,0.5),
+                inset 0 1px 0 rgba(255,255,255,0.05),
+                inset 0 -1px 0 rgba(0,0,0,0.3);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .fretboard-container::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: url("data:image/svg+xml,%3Csvg viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+            pointer-events: none;
+        }
+
+        .fretboard {
+            display: grid;
+            grid-template-columns: 40px repeat(10, 50px);
+            gap: 0;
+            position: relative;
+        }
+
+        .string-label {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            padding-right: 10px;
+        }
+
+        .string-row {
+            display: contents;
+        }
+
+        .fret {
+            width: 50px;
+            height: 28px;
+            border-right: 3px solid var(--fret);
+            position: relative;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .fret.open-string {
+            border-right: 6px solid #f0e6d3;
+            box-shadow: 2px 0 8px rgba(240, 230, 211, 0.3);
+        }
+
+        .fret::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 3px;
+            top: 50%;
+            height: 2px;
+            background: linear-gradient(90deg, var(--string) 0%, var(--string-glow) 50%, var(--string) 100%);
+            transform: translateY(-50%);
+            box-shadow: 0 0 4px rgba(212, 196, 168, 0.3);
+        }
+
+        .fret:hover {
+            background: rgba(232, 93, 4, 0.1);
+        }
+
+        .fret.active {
+            background: rgba(232, 93, 4, 0.2);
+        }
+
+        .fret.active::after {
+            content: '';
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            width: 22px;
+            height: 22px;
+            background: radial-gradient(circle, var(--accent-glow) 0%, var(--accent) 100%);
+            border-radius: 50%;
+            box-shadow: 
+                0 0 15px var(--accent),
+                0 0 30px rgba(232, 93, 4, 0.5);
+            z-index: 2;
+        }
+
+        .note-label {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 0.5rem;
+            color: white;
+            font-weight: 600;
+            z-index: 3;
+            pointer-events: none;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+            50% { transform: translate(-50%, -50%) scale(1.1); opacity: 0.8; }
+        }
+
+        /* Fret markers */
+        .fret-numbers {
+            display: grid;
+            grid-template-columns: 40px repeat(10, 50px);
+            margin-top: 10px;
+        }
+
+        .fret-number {
+            text-align: center;
+            font-size: 0.65rem;
+            color: var(--text-muted);
+        }
+
+        .fret-number.marker {
+            color: var(--fret);
+        }
+
+        /* Fret marker dots - positioned as overlay */
+        .fretboard-wrapper {
+            position: relative;
+        }
+
+        .fret-markers-overlay {
+            position: absolute;
+            top: 0;
+            left: 40px; /* offset for string labels */
+            height: 168px; /* 6 strings × 28px */
+            pointer-events: none;
+            display: grid;
+            grid-template-columns: repeat(10, 50px);
+        }
+
+        .fret-marker-cell {
+            position: relative;
+        }
+
+        .fret-marker {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 12px;
+            height: 12px;
+            background: rgba(201, 184, 150, 0.4);
+            border-radius: 50%;
+        }
+
+        /* Instructions */
+        .instructions {
+            margin-top: 15px;
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            text-align: center;
+        }
+
+        .instructions span {
+            color: var(--accent);
+        }
+
+        /* Piano */
+        .piano-section {
+            margin-top: 60px;
+            text-align: center;
+        }
+
+        .piano-label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.2em;
+            color: var(--text-muted);
+            margin-bottom: 20px;
+        }
+
+        .piano {
+            display: flex;
+            justify-content: center;
+            position: relative;
+            padding: 20px;
+            background: linear-gradient(180deg, #2a2725 0%, #1f1d1a 100%);
+            border-radius: 8px;
+            box-shadow: 
+                0 15px 40px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.05);
+        }
+
+        .octave {
+            display: flex;
+            position: relative;
+        }
+
+        .white-key {
+            width: 36px;
+            height: 140px;
+            background: linear-gradient(180deg, var(--ivory) 0%, #e8e4d8 85%, #d4d0c4 100%);
+            border: 1px solid #c0bab0;
+            border-radius: 0 0 5px 5px;
+            margin: 0 1px;
+            position: relative;
+            cursor: pointer;
+            transition: all 0.1s ease;
+            box-shadow: 
+                0 4px 8px rgba(0,0,0,0.3),
+                inset 0 -3px 6px rgba(0,0,0,0.05);
+        }
+
+        .white-key:hover {
+            background: linear-gradient(180deg, #fff 0%, #f5f1e5 85%, #e0dcd0 100%);
+        }
+
+        .white-key.active {
+            background: linear-gradient(180deg, var(--accent-glow) 0%, var(--accent) 100%);
+            transform: translateY(2px);
+            box-shadow: 
+                0 2px 4px rgba(0,0,0,0.3),
+                0 0 20px var(--accent),
+                0 0 40px rgba(232, 93, 4, 0.4);
+        }
+
+        .white-key .note-name {
+            position: absolute;
+            bottom: 8px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 0.65rem;
+            color: var(--text-muted);
+            font-weight: 600;
+        }
+
+        .white-key.active .note-name {
+            color: white;
+        }
+
+        .black-key {
+            width: 24px;
+            height: 90px;
+            background: linear-gradient(180deg, #3a3a3a 0%, var(--ebony) 100%);
+            border-radius: 0 0 4px 4px;
+            position: absolute;
+            z-index: 2;
+            cursor: pointer;
+            transition: all 0.1s ease;
+            box-shadow: 
+                0 4px 8px rgba(0,0,0,0.5),
+                inset 0 -2px 4px rgba(255,255,255,0.05);
+        }
+
+        .black-key:hover {
+            background: linear-gradient(180deg, #4a4a4a 0%, #2a2a2a 100%);
+        }
+
+        .black-key.active {
+            background: linear-gradient(180deg, var(--accent-glow) 0%, var(--accent) 100%);
+            height: 88px;
+            box-shadow: 
+                0 2px 4px rgba(0,0,0,0.5),
+                0 0 15px var(--accent),
+                0 0 30px rgba(232, 93, 4, 0.4);
+        }
+
+        /* Note display */
+        .note-display {
+            margin-top: 30px;
+            padding: 20px;
+            background: var(--wood);
+            border-radius: 8px;
+            min-height: 60px;
+        }
+
+        .note-display-label {
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            color: var(--text-muted);
+            margin-bottom: 10px;
+        }
+
+        .notes-list {
+            display: flex;
+            gap: 12px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        .note-badge {
+            padding: 8px 16px;
+            background: var(--accent);
+            color: white;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            box-shadow: 0 0 15px rgba(232, 93, 4, 0.4);
+            animation: fadeIn 0.2s ease;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.8); }
+            to { opacity: 1; transform: scale(1); }
+        }
+
+        .empty-state {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            font-style: italic;
+        }
+
+        /* Clear button */
+        .clear-btn {
+            padding: 12px 30px;
+            background: transparent;
+            border: 1px solid var(--text-muted);
+            color: var(--text-muted);
+            font-family: inherit;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .clear-btn:hover {
+            border-color: var(--accent);
+            color: var(--accent);
+            box-shadow: 0 0 20px rgba(232, 93, 4, 0.2);
+        }
+
+        .play-btn {
+            padding: 14px 40px;
+            background: linear-gradient(135deg, var(--accent) 0%, #c44d00 100%);
+            border: none;
+            color: white;
+            font-family: inherit;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 15px rgba(232, 93, 4, 0.4);
+        }
+
+        .play-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 25px rgba(232, 93, 4, 0.5);
+        }
+
+        .play-btn:active {
+            transform: translateY(0);
+        }
+
+        .play-btn:disabled {
+            background: var(--wood-light);
+            box-shadow: none;
+            cursor: not-allowed;
+            opacity: 0.6;
+        }
+
+        .strum-btn {
+            padding: 14px 35px;
+            background: linear-gradient(135deg, #2a7c6f 0%, #1d5a50 100%);
+            border: none;
+            color: white;
+            font-family: inherit;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 15px rgba(42, 124, 111, 0.4);
+        }
+
+        .strum-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 25px rgba(42, 124, 111, 0.5);
+        }
+
+        .strum-btn:active {
+            transform: translateY(0);
+        }
+
+        .strum-btn:disabled {
+            background: var(--wood-light);
+            box-shadow: none;
+            cursor: not-allowed;
+            opacity: 0.6;
+        }
+
+        .audio-init {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            backdrop-filter: blur(5px);
+        }
+
+        .audio-init-content {
+            text-align: center;
+            padding: 40px;
+        }
+
+        .audio-init h2 {
+            font-family: 'Instrument Serif', serif;
+            font-size: 2rem;
+            font-weight: 400;
+            font-style: italic;
+            margin-bottom: 15px;
+            color: var(--text);
+        }
+
+        .audio-init p {
+            color: var(--text-muted);
+            margin-bottom: 25px;
+            font-size: 0.85rem;
+        }
+
+        .audio-init button {
+            padding: 16px 50px;
+            background: linear-gradient(135deg, var(--accent) 0%, #c44d00 100%);
+            border: none;
+            color: white;
+            font-family: inherit;
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 20px rgba(232, 93, 4, 0.5);
+        }
+
+        .audio-init button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 6px 30px rgba(232, 93, 4, 0.6);
+        }
+    </style>
+</head>
+<body>
+    <div class="audio-init" id="audioInit">
+        <div class="audio-init-content">
+            <h2>Enable Sound</h2>
+            <p>Click to enable audio playback</p>
+            <button onclick="initAudio()">Start</button>
+        </div>
+    </div>
+
+    <h1>Guitar → Piano</h1>
+    <p class="subtitle">Chord Converter</p>
+
+    <div class="fretboard-section">
+        <div class="fretboard-controls">
+            <button class="play-btn" id="playBtn" onclick="playChord()" disabled>▶ Play</button>
+            <button class="strum-btn" id="strumBtn" onclick="strumChord()" disabled>↓ Strum</button>
+            <button class="clear-btn" onclick="clearAll()">✕ Clear</button>
+            <div class="chord-display-mini">
+                <div class="chord-name-mini" id="chordNameMini">—</div>
+            </div>
+        </div>
+        <div class="fretboard-container">
+            <div class="fretboard-wrapper">
+                <div class="fretboard" id="fretboard"></div>
+                <div class="fret-markers-overlay">
+                    <div class="fret-marker-cell"></div>
+                    <div class="fret-marker-cell"></div>
+                    <div class="fret-marker-cell"></div>
+                    <div class="fret-marker-cell"><div class="fret-marker"></div></div>
+                    <div class="fret-marker-cell"></div>
+                    <div class="fret-marker-cell"><div class="fret-marker"></div></div>
+                    <div class="fret-marker-cell"></div>
+                    <div class="fret-marker-cell"><div class="fret-marker"></div></div>
+                    <div class="fret-marker-cell"></div>
+                    <div class="fret-marker-cell"><div class="fret-marker"></div></div>
+                </div>
+            </div>
+        <div class="fret-numbers">
+            <div class="fret-number"></div>
+            <div class="fret-number">0</div>
+            <div class="fret-number">1</div>
+            <div class="fret-number">2</div>
+            <div class="fret-number marker">3</div>
+            <div class="fret-number">4</div>
+            <div class="fret-number marker">5</div>
+            <div class="fret-number">6</div>
+            <div class="fret-number marker">7</div>
+            <div class="fret-number">8</div>
+            <div class="fret-number marker">9</div>
+        </div>
+        <p class="instructions">
+            <span>Click</span> to place finger • <span>Click again</span> to clear
+        </p>
+        </div>
+    </div>
+
+    <div class="piano-section">
+        <p class="piano-label">Piano Keyboard</p>
+        <div class="piano" id="piano"></div>
+        
+        <div class="note-display">
+            <p class="note-display-label">Active Notes</p>
+            <div class="notes-list" id="notesList">
+                <span class="empty-state">Click on the fretboard above</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Audio setup
+        let synth = null;
+        let audioInitialized = false;
+
+        async function initAudio() {
+            await Tone.start();
+            
+            // Create a polyphonic synth with a nice piano-like tone
+            synth = new Tone.PolySynth(Tone.Synth, {
+                oscillator: {
+                    type: 'triangle8'
+                },
+                envelope: {
+                    attack: 0.02,
+                    decay: 0.3,
+                    sustain: 0.4,
+                    release: 1.2
+                }
+            }).toDestination();
+            
+            // Add a bit of reverb for warmth
+            const reverb = new Tone.Reverb({
+                decay: 2,
+                wet: 0.3
+            }).toDestination();
+            
+            synth.connect(reverb);
+            
+            audioInitialized = true;
+            document.getElementById('audioInit').style.display = 'none';
+            updateButtons();
+        }
+
+        function midiToFreq(midi) {
+            return Tone.Frequency(midi, 'midi').toFrequency();
+        }
+
+        function midiToNoteName(midi) {
+            return Tone.Frequency(midi, 'midi').toNote();
+        }
+
+        function getActiveNotes() {
+            const notes = [];
+            fretState.forEach((fret, stringIndex) => {
+                if (fret !== null) {
+                    const midiNote = getMidiNote(stringIndex, fret);
+                    notes.push({
+                        midi: midiNote,
+                        freq: midiToFreq(midiNote),
+                        name: midiToNoteName(midiNote),
+                        stringIndex: stringIndex
+                    });
+                }
+            });
+            return notes;
+        }
+
+        function playChord() {
+            if (!audioInitialized || !synth) return;
+            
+            const notes = getActiveNotes();
+            if (notes.length === 0) return;
+            
+            const freqs = notes.map(n => n.freq);
+            synth.triggerAttackRelease(freqs, '2n');
+            
+            // Visual feedback
+            flashActiveKeys();
+        }
+
+        function strumChord() {
+            if (!audioInitialized || !synth) return;
+            
+            const notes = getActiveNotes();
+            if (notes.length === 0) return;
+            
+            // Sort by string (low to high for downstrum: E A D G B e)
+            notes.sort((a, b) => b.stringIndex - a.stringIndex);
+            
+            const now = Tone.now();
+            notes.forEach((note, i) => {
+                synth.triggerAttackRelease(note.freq, '2n', now + i * 0.05);
+            });
+            
+            // Visual feedback
+            flashActiveKeys();
+        }
+
+        function playNote(midi) {
+            if (!audioInitialized || !synth) return;
+            synth.triggerAttackRelease(midiToFreq(midi), '8n');
+        }
+
+        function flashActiveKeys() {
+            const activeKeys = document.querySelectorAll('.white-key.active, .black-key.active');
+            activeKeys.forEach(key => {
+                key.style.transform = 'scale(0.95)';
+                setTimeout(() => {
+                    key.style.transform = '';
+                }, 100);
+            });
+        }
+
+        function updateButtons() {
+            const notes = getActiveNotes();
+            const hasNotes = notes.length > 0;
+            document.getElementById('playBtn').disabled = !audioInitialized || !hasNotes;
+            document.getElementById('strumBtn').disabled = !audioInitialized || !hasNotes;
+        }
+
+        // Note definitions
+        const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+        
+        // Guitar strings (high to low): E4, B3, G3, D3, A2, E2
+        // Represented as semitone offset from C0
+        const STRING_TUNING = [
+            { name: 'e', base: 64 },  // E4
+            { name: 'B', base: 59 },  // B3
+            { name: 'G', base: 55 },  // G3
+            { name: 'D', base: 50 },  // D3
+            { name: 'A', base: 45 },  // A2
+            { name: 'E', base: 40 }   // E2
+        ];
+
+        // State: 0-9 = fret number, null = not set
+        let fretState = [null, null, null, null, null, null];
+
+        function getMidiNote(stringIndex, fret) {
+            return STRING_TUNING[stringIndex].base + fret;
+        }
+
+        function getNoteName(midiNote) {
+            const noteIndex = midiNote % 12;
+            const octave = Math.floor(midiNote / 12) - 1;
+            return NOTE_NAMES[noteIndex] + octave;
+        }
+
+        function getNoteNameSimple(midiNote) {
+            return NOTE_NAMES[midiNote % 12];
+        }
+
+        function buildFretboard() {
+            const fretboard = document.getElementById('fretboard');
+            fretboard.innerHTML = '';
+
+            STRING_TUNING.forEach((string, stringIndex) => {
+                // String label
+                const label = document.createElement('div');
+                label.className = 'string-label';
+                label.textContent = string.name;
+                fretboard.appendChild(label);
+
+                // Frets 0-9
+                for (let fret = 0; fret <= 9; fret++) {
+                    const fretEl = document.createElement('div');
+                    fretEl.className = 'fret';
+                    fretEl.dataset.string = stringIndex;
+                    fretEl.dataset.fret = fret;
+
+                    // Mark the nut (fret 0)
+                    if (fret === 0) {
+                        fretEl.classList.add('open-string');
+                    }
+
+                    // Set active state and add note label
+                    if (fretState[stringIndex] === fret) {
+                        fretEl.classList.add('active');
+                        const midiNote = getMidiNote(stringIndex, fret);
+                        const noteName = getNoteName(midiNote);
+                        const noteLabel = document.createElement('span');
+                        noteLabel.className = 'note-label';
+                        noteLabel.textContent = noteName;
+                        fretEl.appendChild(noteLabel);
+                    }
+                    
+                    fretEl.addEventListener('click', () => handleFretClick(stringIndex, fret));
+                    fretboard.appendChild(fretEl);
+                }
+            });
+        }
+
+        function handleFretClick(stringIndex, fret) {
+            if (fretState[stringIndex] === fret) {
+                // Clear if clicking same fret
+                fretState[stringIndex] = null;
+            } else {
+                // Set new fret
+                fretState[stringIndex] = fret;
+                // Play the note
+                const midiNote = getMidiNote(stringIndex, fret);
+                playNote(midiNote);
+            }
+            updateDisplay();
+        }
+
+        function buildPiano() {
+            const piano = document.getElementById('piano');
+            piano.innerHTML = '';
+
+            // Build 3 octaves: C2 to B4 (covers guitar range)
+            // MIDI notes 36 (C2) to 76 (E5)
+            const startOctave = 2;
+            const endOctave = 5;
+
+            for (let octave = startOctave; octave <= endOctave; octave++) {
+                const octaveDiv = document.createElement('div');
+                octaveDiv.className = 'octave';
+
+                const whiteNotes = [0, 2, 4, 5, 7, 9, 11]; // C, D, E, F, G, A, B
+                const blackNotes = [1, 3, 6, 8, 10]; // C#, D#, F#, G#, A#
+                const blackPositions = [0.7, 1.7, 3.7, 4.7, 5.7]; // Positions relative to white keys
+
+                // Limit last octave to just E
+                const maxNote = octave === endOctave ? 4 : 11;
+
+                // White keys
+                whiteNotes.forEach((noteOffset, i) => {
+                    if (noteOffset > maxNote) return;
+                    
+                    const midiNote = (octave + 1) * 12 + noteOffset;
+                    const key = document.createElement('div');
+                    key.className = 'white-key';
+                    key.dataset.midi = midiNote;
+
+                    const noteName = document.createElement('span');
+                    noteName.className = 'note-name';
+                    noteName.textContent = NOTE_NAMES[noteOffset] + octave;
+                    key.appendChild(noteName);
+
+                    key.addEventListener('click', () => playNote(midiNote));
+                    octaveDiv.appendChild(key);
+                });
+
+                // Black keys
+                blackNotes.forEach((noteOffset, i) => {
+                    if (noteOffset > maxNote) return;
+                    
+                    const midiNote = (octave + 1) * 12 + noteOffset;
+                    const key = document.createElement('div');
+                    key.className = 'black-key';
+                    key.dataset.midi = midiNote;
+                    key.style.left = (blackPositions[i] * 38 + 2) + 'px';
+                    key.addEventListener('click', () => playNote(midiNote));
+
+                    octaveDiv.appendChild(key);
+                });
+
+                piano.appendChild(octaveDiv);
+            }
+        }
+
+        function updateDisplay() {
+            buildFretboard();
+            
+            // Collect active notes
+            const activeNotes = [];
+            fretState.forEach((fret, stringIndex) => {
+                if (fret !== null) {
+                    const midiNote = getMidiNote(stringIndex, fret);
+                    activeNotes.push({
+                        midi: midiNote,
+                        name: getNoteName(midiNote),
+                        simple: getNoteNameSimple(midiNote)
+                    });
+                }
+            });
+
+            // Update piano highlighting
+            document.querySelectorAll('.white-key, .black-key').forEach(key => {
+                key.classList.remove('active');
+            });
+
+            activeNotes.forEach(note => {
+                const key = document.querySelector(`[data-midi="${note.midi}"]`);
+                if (key) key.classList.add('active');
+            });
+
+            // Update notes list
+            const notesList = document.getElementById('notesList');
+            if (activeNotes.length === 0) {
+                notesList.innerHTML = '<span class="empty-state">Click on the fretboard above</span>';
+            } else {
+                // Remove duplicates and sort
+                const uniqueNotes = [...new Set(activeNotes.map(n => n.name))].sort((a, b) => {
+                    const midiA = activeNotes.find(n => n.name === a).midi;
+                    const midiB = activeNotes.find(n => n.name === b).midi;
+                    return midiA - midiB;
+                });
+                
+                notesList.innerHTML = uniqueNotes.map(note => 
+                    `<span class="note-badge">${note}</span>`
+                ).join('');
+            }
+
+            // Chord detection using Tonal.js
+            const chordNameEl = document.getElementById('chordNameMini');
+            if (activeNotes.length >= 2) {
+                // Get unique pitch classes (without octave) for chord detection
+                const pitchClasses = [...new Set(activeNotes.map(n => n.simple))];
+                
+                // Use Tonal.js to detect chords
+                const detectedChords = Tonal.Chord.detect(pitchClasses);
+                
+                if (detectedChords.length > 0) {
+                    // Show primary chord and one alternate
+                    const primary = detectedChords[0];
+                    const alternate = detectedChords[1];
+                    
+                    let html = primary;
+                    if (alternate) {
+                        html += `<span class="alternate">${alternate}</span>`;
+                    }
+                    chordNameEl.innerHTML = html;
+                } else {
+                    chordNameEl.innerHTML = '?';
+                }
+            } else {
+                chordNameEl.innerHTML = '—';
+            }
+
+            updateButtons();
+        }
+
+        function clearAll() {
+            fretState = [null, null, null, null, null, null];
+            updateDisplay();
+        }
+
+        // Initialize
+        buildFretboard();
+        buildPiano();
+    </script>
+</body>
+</html>
